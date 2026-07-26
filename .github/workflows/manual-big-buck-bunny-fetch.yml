@@ -17,16 +17,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifact
-          primary='https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4'
-          fallback='https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'
-          if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 \
-              "$primary" --output artifact/BigBuckBunny.mp4; then
-            printf '%s\n' "$primary" > artifact/source-url.txt
-          else
-            curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 \
-              "$fallback" --output artifact/BigBuckBunny.mp4
-            printf '%s\n' "$fallback" > artifact/source-url.txt
-          fi
+          urls=(
+            'https://archive.org/download/BigBuckBunny_328/BigBuckBunny_512kb.mp4'
+            'https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'
+            'https://download.blender.org/demo/movies/BBB/bbb_sunflower_720p_30fps_normal.mp4'
+          )
+          : > artifact/download-attempts.txt
+          success=''
+          for url in "${urls[@]}"; do
+            printf 'trying %s\n' "$url" | tee -a artifact/download-attempts.txt
+            if curl --fail --location --silent --show-error \
+                --user-agent 'Mozilla/5.0 VanoTV qualification' \
+                --connect-timeout 20 --max-time 900 \
+                "$url" --output artifact/BigBuckBunny.mp4; then
+              success="$url"
+              break
+            fi
+            rm -f artifact/BigBuckBunny.mp4
+          done
+          test -n "$success"
+          printf '%s\n' "$success" > artifact/source-url.txt
 
       - name: Verify media identity and duration
         shell: bash
