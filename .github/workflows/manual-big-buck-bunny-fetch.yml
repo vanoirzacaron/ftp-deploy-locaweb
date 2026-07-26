@@ -1,0 +1,68 @@
+name: Manual Big Buck Bunny Fetch
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch real full-length Big Buck Bunny MP4
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifact
+          primary='https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4'
+          fallback='https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'
+          if curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 \
+              "$primary" --output artifact/BigBuckBunny.mp4; then
+            printf '%s\n' "$primary" > artifact/source-url.txt
+          else
+            curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 \
+              "$fallback" --output artifact/BigBuckBunny.mp4
+            printf '%s\n' "$fallback" > artifact/source-url.txt
+          fi
+
+      - name: Verify media identity and duration
+        shell: bash
+        run: |
+          set -euo pipefail
+          ffprobe -v error -show_entries \
+            format=duration,size,format_name:stream=index,codec_name,codec_type,width,height \
+            -of json artifact/BigBuckBunny.mp4 > artifact/ffprobe.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          probe = json.loads(Path('artifact/ffprobe.json').read_text())
+          duration = float(probe['format']['duration'])
+          streams = probe.get('streams', [])
+          assert duration > 120, duration
+          assert any(s.get('codec_type') == 'video' for s in streams)
+          assert any(s.get('codec_type') == 'audio' for s in streams)
+          report = {
+              'title': 'Big Buck Bunny',
+              'durationSeconds': duration,
+              'longerThanTwoMinutes': True,
+              'videoStream': next(s for s in streams if s.get('codec_type') == 'video'),
+              'audioStream': next(s for s in streams if s.get('codec_type') == 'audio'),
+              'sourceUrl': Path('artifact/source-url.txt').read_text().strip(),
+          }
+          Path('artifact/media-verification.json').write_text(
+              json.dumps(report, indent=2) + '\n', encoding='utf-8'
+          )
+          print(json.dumps(report, indent=2))
+          PY
+          (cd artifact && sha256sum BigBuckBunny.mp4 > SHA256SUMS.txt)
+
+      - name: Upload verified media
+        uses: actions/upload-artifact@v4
+        with:
+          name: big-buck-bunny-real-mp4
+          path: artifact/
+          compression-level: 0
+          retention-days: 1
